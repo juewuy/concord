@@ -54,14 +54,15 @@ phone's link-bound rates are left out. Figures, method and
 | Platform | Architectures | Form |
 |---|---|---|
 | macOS | arm64, x86_64 | Executable `concord` |
-| Linux | arm64, x86_64 | Executable `concord` |
+| Linux | armv5, armv7, arm64, 386, mipsle-softfloat, mipsle-hardfloat, mips-softfloat, amd64 | Executable `concord` |
 | Windows | arm64, x86_64 | Executable `concord.exe` |
 | Android | arm64, armv7, x86_64 | Library `libconcord.so` |
 
 ## Download And Verify
 
 From [Releases](https://github.com/concord-net/concord/releases), download `SHA256SUMS` and the build for your system
-and CPU (x86_64 or aarch64). Each build comes as the executable on its own, which is all a profile needs unless it
+and CPU (x86_64 or aarch64). Linux amd64 and arm64 builds are also available for glibc; the other Linux architectures
+in the table are musl builds. Each build comes as the executable on its own, which is all a profile needs unless it
 turns on `mesh.tailscale`, and as an archive that adds the Tailscale library. Choose `linux-gnu` for glibc or `linux-musl` for musl. macOS builds require macOS 13 or later. The binaries are
 unsigned and macOS builds are not notarized. A rebuild number in the release tag uses a dot in the file names: for `v0.1.0+1`, the Linux x86_64 executable is
 `concord-v0.1.0.1-x86_64-unknown-linux-gnu` and its archive `concord-v0.1.0.1-x86_64-unknown-linux-gnu.tar.gz`. The

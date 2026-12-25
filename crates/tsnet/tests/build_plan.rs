@@ -13,7 +13,14 @@ use std::path::{Path, PathBuf};
 use build_plan::{Compiler, GoTarget};
 
 fn target(os: &str, arch: &str) -> GoTarget {
-    build_plan::go_target(os, "", arch).unwrap()
+    let rust_target = match (os, arch) {
+        ("linux", "x86") => "i686-unknown-linux-musl",
+        ("linux", "arm") => "armv7-unknown-linux-musleabihf",
+        ("linux", "mips") => "mips-unknown-linux-musl",
+        ("linux", "mipsel") => "mipsel-unknown-linux-musl",
+        _ => "test-target",
+    };
+    build_plan::go_target(os, "", arch, rust_target, None).unwrap()
 }
 
 fn keys(environment: &[(String, OsString)]) -> BTreeSet<&str> {
@@ -24,23 +31,63 @@ fn keys(environment: &[(String, OsString)]) -> BTreeSet<&str> {
 
 #[test]
 fn each_platform_concord_ships_has_a_go_target() {
-    for (os, arch, go_os, go_arch, arm) in [
-        ("macos", "aarch64", "darwin", "arm64", None),
-        ("macos", "x86_64", "darwin", "amd64", None),
-        ("windows", "x86_64", "windows", "amd64", None),
-        ("windows", "aarch64", "windows", "arm64", None),
-        ("linux", "x86_64", "linux", "amd64", None),
-        ("linux", "aarch64", "linux", "arm64", None),
-        ("android", "aarch64", "android", "arm64", None),
-        ("android", "x86_64", "android", "amd64", None),
-        ("android", "arm", "android", "arm", Some("7")),
+    for (os, arch, go_os, go_arch, arm, mips) in [
+        ("macos", "aarch64", "darwin", "arm64", None, None),
+        ("macos", "x86_64", "darwin", "amd64", None, None),
+        ("windows", "x86_64", "windows", "amd64", None, None),
+        ("windows", "aarch64", "windows", "arm64", None, None),
+        ("linux", "x86_64", "linux", "amd64", None, None),
+        ("linux", "aarch64", "linux", "arm64", None, None),
+        ("linux", "x86", "linux", "386", None, None),
+        ("linux", "arm", "linux", "arm", Some("7"), None),
+        ("linux", "mips", "linux", "mips", None, Some("hardfloat")),
+        ("linux", "mipsel", "linux", "mipsle", None, Some("hardfloat")),
+        ("android", "aarch64", "android", "arm64", None, None),
+        ("android", "x86_64", "android", "amd64", None, None),
+        ("android", "arm", "android", "arm", Some("7"), None),
     ] {
         let found = target(os, arch);
-        assert_eq!((found.os, found.arch, found.arm), (go_os, go_arch, arm));
+        assert_eq!(
+            (found.os, found.arch, found.arm, found.mips),
+            (go_os, go_arch, arm, mips)
+        );
     }
-    assert_eq!(build_plan::go_target("ios", "", "aarch64"), None);
-    assert_eq!(build_plan::go_target("linux", "", "arm"), None);
-    assert_eq!(build_plan::go_target("linux", "ohos", "aarch64"), None);
+    assert_eq!(
+        build_plan::go_target("ios", "", "aarch64", "aarch64-apple-ios", None),
+        None
+    );
+    assert_eq!(
+        build_plan::go_target("linux", "", "arm", "arm-unknown-linux-gnu", None),
+        Some(GoTarget {
+            os: "linux",
+            arch: "arm",
+            arm: Some("7"),
+            mips: None,
+        })
+    );
+    assert_eq!(
+        build_plan::go_target(
+            "linux",
+            "ohos",
+            "aarch64",
+            "aarch64-unknown-linux-ohos",
+            None,
+        ),
+        None
+    );
+}
+
+#[test]
+fn mips_float_mode_is_passed_to_go() {
+    let soft = build_plan::go_target(
+        "linux",
+        "",
+        "mips",
+        "mipsel-unknown-linux-musl",
+        Some("softfloat"),
+    )
+    .unwrap();
+    assert_eq!(soft.mips, Some("softfloat"));
 }
 
 /// Programs a build looks for, each a file made to be run, in a directory on a `PATH`.
@@ -429,7 +476,7 @@ fn an_unset_variable_stays_unset() {
 }
 
 #[test]
-fn cgo_compiles_for_the_baseline_on_linux_amd64() {
+fn cgo_compiler_flags_follow_the_linux_target() {
     let flags = |os, arch| {
         let environment = build_plan::go_environment(
             |_| None,
@@ -448,6 +495,10 @@ fn cgo_compiles_for_the_baseline_on_linux_amd64() {
     assert_eq!(
         flags("linux", "x86_64").as_deref(),
         Some("-march=x86-64 -O2 -g")
+    );
+    assert_eq!(
+        flags("linux", "arm").as_deref(),
+        Some("-march=armv7-a -O2 -g")
     );
     for (os, arch) in [
         ("linux", "aarch64"),
@@ -475,6 +526,7 @@ fn the_script_declares_what_changes_the_library() {
             "CONCORD_DIST_RELEASE",
             "CONCORD_TSNET_REQUIRED",
             "CONCORD_TSNET_SHA256",
+            "CONCORD_GO_MIPS",
             "GO",
             "CC_aarch64_linux_android",
             "SDKROOT",

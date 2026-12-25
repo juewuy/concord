@@ -32,11 +32,55 @@ jobs:
           - os: ubuntu-24.04
             host: x86_64-unknown-linux-gnu
             target: x86_64-unknown-linux-musl
+            toolchain: x86_64-unknown-linux-musl
             sha256: faeaf3c7c377cb4351490988d9a1c8fed7d403a5b8066e5103af5d4dd96450fe
           - os: ubuntu-24.04
             host: x86_64-unknown-linux-gnu
             target: aarch64-unknown-linux-musl
+            toolchain: aarch64-unknown-linux-musl
             sha256: 7bf54ef24ecbca3f418e6b74ddc055e3a23b2cbf31ffc0b9a25775189df344ad
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            target: armv5te-unknown-linux-musleabi
+            toolchain: arm-unknown-linux-musleabi
+            sha256: c8df15a93d71a8080c9f5b10a6d63603413a10c873eb9ad0c4bd8599a0516d1c
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            target: armv7-unknown-linux-musleabihf
+            toolchain: armv7-unknown-linux-musleabihf
+            sha256: 6148dad77a465411e422393d3f31424c2b65b9abe42c67e7a106d0a92ab86023
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            target: i686-unknown-linux-musl
+            toolchain: i686-unknown-linux-musl
+            sha256: d433bfbe9e5f7daea61e76fbe5ba28050750ec853cc69a2311fe3479ec3f7f34
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            target: mipsel-unknown-linux-musl
+            asset: mipsle-softfloat
+            toolchain: mipsel-unknown-linux-muslsf
+            go_mips: softfloat
+            rust_toolchain: nightly
+            build_std: std,panic_abort
+            sha256: 93fcfc5e8d28096941df04c3c5bc56b653d8aa81f8634671f236e0f443a451b6
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            target: mipsel-unknown-linux-musl
+            asset: mipsle-hardfloat
+            toolchain: mipsel-unknown-linux-musl
+            go_mips: hardfloat
+            rust_toolchain: nightly
+            build_std: std,panic_abort
+            sha256: 55e2e2ffbe9fefb81c0cf3b03acf937f2ad000efb3ceaf70041e6052c89ca31b
+          - os: ubuntu-24.04
+            host: x86_64-unknown-linux-gnu
+            target: mips-unknown-linux-musl
+            asset: mips-softfloat
+            toolchain: mips-unknown-linux-muslsf
+            go_mips: softfloat
+            rust_toolchain: nightly
+            build_std: std,panic_abort
+            sha256: 4da371158b22950376fe03e6494b451fdfed7ed473dcc363ecdac6d21126cbb9
           - os: macos-latest
             target: x86_64-apple-darwin
             host: aarch64-apple-darwin
@@ -48,6 +92,7 @@ jobs:
             target: aarch64-pc-windows-msvc
     env:
       TARGET: ${{ matrix.target }}
+      ASSET_TARGET: ${{ matrix.asset || matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,27 +108,36 @@ jobs:
       - uses: ./.github/actions/ca-bundle
 
       - name: Install musl toolchain
-        if: endsWith(matrix.target, '-linux-musl')
+        if: matrix.sha256
         shell: bash
         env:
           SHA256: ${{ matrix.sha256 }}
+          TOOLCHAIN: ${{ matrix.toolchain || matrix.target }}
         run: |
-          rustup target add "$TARGET"
+          if [ -z "${{ matrix.build_std }}" ]; then
+            rustup target add "$TARGET"
+          fi
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o tools.tar.xz "https://github.com/cross-tools/musl-cross/releases/download/20261001/$TARGET.tar.xz"
+          curl -fsSL --retry 3 -o tools.tar.xz "https://github.com/cross-tools/musl-cross/releases/download/20261001/$TOOLCHAIN.tar.xz"
           echo "$SHA256  tools.tar.xz" | sha256sum -c -
           tar -xf tools.tar.xz
-          echo "$PWD/$TARGET/bin" >> "$GITHUB_PATH"
+          echo "$PWD/$TOOLCHAIN/bin" >> "$GITHUB_PATH"
           key=${TARGET//-/_}
+          compiler="$TOOLCHAIN-gcc"
           {
-            echo "CC_$key=$TARGET-gcc"
-            echo "CXX_$key=$TARGET-g++"
-            echo "AR_$key=$TARGET-ar"
-            echo "BINDGEN_EXTRA_CLANG_ARGS_$key=--sysroot=$PWD/$TARGET/$TARGET/sysroot"
-            echo "CARGO_TARGET_${key^^}_LINKER=$TARGET-gcc"
+            echo "CC_$key=$compiler"
+            echo "CXX_$key=$TOOLCHAIN-g++"
+            echo "AR_$key=$TOOLCHAIN-ar"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_$key=--sysroot=$PWD/$TOOLCHAIN/$TOOLCHAIN/sysroot"
+            echo "CARGO_TARGET_${key^^}_LINKER=$compiler"
             # Static musl cannot load the Tailscale shared library.
             echo "CARGO_TARGET_${key^^}_RUSTFLAGS=-Ctarget-feature=-crt-static"
           } >> "$GITHUB_ENV"
+
+      - name: Install nightly Rust for MIPS
+        if: matrix.rust_toolchain == 'nightly'
+        shell: bash
+        run: rustup toolchain install nightly --profile minimal --component rust-src
 
       - name: Install NASM
         if: matrix.os == 'windows-latest'
@@ -133,9 +187,12 @@ jobs:
         shell: bash
         env:
           RUST_HOST: ${{ matrix.host || matrix.target }}
+          RUST_TOOLCHAIN: ${{ matrix.rust_toolchain || '1.100.0' }}
+          CONCORD_BUILD_STD: ${{ matrix.build_std }}
+          CONCORD_GO_MIPS: ${{ matrix.go_mips }}
         run: |
-          rustc -vV | tr -d '\r' | grep -Fx "host: $RUST_HOST"
-          cargo run --locked -p xtask -- dist --target "$TARGET" --out dist
+          rustc +"$RUST_TOOLCHAIN" -vV | tr -d '\r' | grep -Fx "host: $RUST_HOST"
+          cargo +"$RUST_TOOLCHAIN" run --locked -p xtask -- dist --target "$TARGET" --out dist
 
       # The userland comes from 24.04: ubuntu-latest's own glibc and libstdc++ may need AVX2.
       - name: Start on a CPU without AVX
@@ -165,7 +222,7 @@ jobs:
           diff <(printf '%s\n' "${members[@]}" | LC_ALL=C sort) <(find dist -mindepth 1 -maxdepth 1 | sed 's|^dist/||' | LC_ALL=C sort)
           mkdir archives
           cd dist
-          asset="../archives/concord-v$ASSET_VERSION-$TARGET"
+          asset="../archives/concord-v$ASSET_VERSION-$ASSET_TARGET"
           if [[ "$RUNNER_OS" == Windows ]]; then
             python -m zipfile -c "$asset.zip" "${members[@]}"
             cp "$core" "$asset.exe"
@@ -176,7 +233,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: archive-${{ matrix.target }}
+          name: archive-${{ matrix.asset || matrix.target }}
           path: archives/*
           if-no-files-found: error
 
@@ -192,8 +249,8 @@ jobs:
         run: |
           tars=(concord-*.tar.gz) zips=(concord-*.zip) all=(concord-*)
           set -- "${tars[@]}" "${tars[@]%.tar.gz}" "${zips[@]}" "${zips[@]/%.zip/.exe}"
-          test "$#" -eq 16
-          test "${#all[@]}" -eq 16
+          test "$#" -eq 28
+          test "${#all[@]}" -eq 28
           sha256sum "$@" > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

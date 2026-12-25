@@ -96,6 +96,7 @@ pub fn watched_variables(target: &str) -> Vec<String> {
         "CONCORD_DIST_RELEASE".to_string(),
         "CONCORD_TSNET_REQUIRED".to_string(),
         "CONCORD_TSNET_SHA256".to_string(),
+        "CONCORD_GO_MIPS".to_string(),
         "GO".to_string(),
         compiler_variable(target),
     ];
@@ -120,9 +121,16 @@ pub struct GoTarget {
     pub os: &'static str,
     pub arch: &'static str,
     pub arm: Option<&'static str>,
+    pub mips: Option<&'static str>,
 }
 
-pub fn go_target(os: &str, env: &str, arch: &str) -> Option<GoTarget> {
+pub fn go_target(
+    os: &str,
+    env: &str,
+    arch: &str,
+    rust_target: &str,
+    mips_float: Option<&'static str>,
+) -> Option<GoTarget> {
     let os = match os {
         // Go has no HarmonyOS port, and its Linux one assumes glibc or musl's ABI.
         _ if env == "ohos" => return None,
@@ -132,13 +140,49 @@ pub fn go_target(os: &str, env: &str, arch: &str) -> Option<GoTarget> {
         "android" => "android",
         _ => return None,
     };
-    let (arch, arm) = match (arch, os) {
-        ("aarch64", _) => ("arm64", None),
-        ("x86_64", _) => ("amd64", None),
-        ("arm", "android") => ("arm", Some("7")),
+    let (arch, arm, mips) = match (arch, os) {
+        ("aarch64", _) => ("arm64", None, None),
+        ("x86_64", _) => ("amd64", None, None),
+        ("x86", "linux") => ("386", None, None),
+        ("arm", "android") => ("arm", Some("7"), None),
+        ("arm", "linux") if rust_target.starts_with("armv5te-") => ("arm", Some("5"), None),
+        ("arm", "linux") => ("arm", Some("7"), None),
+        ("mips", "linux") if rust_target.starts_with("mipsel-") => (
+            "mipsle",
+            None,
+            Some(mips_float.unwrap_or(if rust_target.contains("muslsf") {
+                "softfloat"
+            } else {
+                "hardfloat"
+            })),
+        ),
+        ("mipsel", "linux") => (
+            "mipsle",
+            None,
+            Some(mips_float.unwrap_or(if rust_target.contains("muslsf") {
+                "softfloat"
+            } else {
+                "hardfloat"
+            })),
+        ),
+        ("mips", "linux") => (
+            "mips",
+            None,
+            Some(mips_float.unwrap_or(if rust_target.contains("muslsf") {
+                "softfloat"
+            } else {
+                "hardfloat"
+            })),
+        ),
+        ("mips64", "linux") => ("mips64", None, None),
         _ => return None,
     };
-    Some(GoTarget { os, arch, arm })
+    Some(GoTarget {
+        os,
+        arch,
+        arm,
+        mips,
+    })
 }
 
 /// `command` and `link_flags` are what cgo reads, in Go's own quoting.
@@ -314,6 +358,17 @@ pub fn go_environment(
     }
     if let Some(arm) = target.arm {
         set("GOARM", arm.into());
+    }
+    if let Some(mips) = target.mips {
+        set("GOMIPS", mips.into());
+    }
+    if target.os == "linux" && target.arch == "arm" {
+        let march = if target.arm == Some("5") {
+            "armv5te"
+        } else {
+            "armv7-a"
+        };
+        set("CGO_CFLAGS", format!("-march={march} -O2 -g").into());
     }
     // go holds its own code to GOAMD64=v1, but cgo's C compiler takes its distribution's default.
     // `-O2 -g` is what go uses when the variable is unset.

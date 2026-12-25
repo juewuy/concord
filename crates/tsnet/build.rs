@@ -109,7 +109,22 @@ fn build(cargo: &Cargo, required: bool) -> Result<Built, Refusal> {
     remove(fs::remove_dir_all(&work))?;
     fs::create_dir_all(&work)?;
 
-    let target = build_plan::go_target(&cargo.os, &cargo.env, &cargo.arch)
+    let mips_float = match env::var("CONCORD_GO_MIPS").as_deref() {
+        Ok("") | Err(env::VarError::NotPresent) => None,
+        Ok("softfloat") => Some("softfloat"),
+        Ok("hardfloat") => Some("hardfloat"),
+        Err(env::VarError::NotUnicode(_)) => fail("CONCORD_GO_MIPS is not valid UTF-8"),
+        Ok(value) => fail(&format!(
+            "CONCORD_GO_MIPS has unsupported value {value:?}; use softfloat or hardfloat"
+        )),
+    };
+    let target = build_plan::go_target(
+        &cargo.os,
+        &cargo.env,
+        &cargo.arch,
+        &cargo.target,
+        mips_float,
+    )
         .ok_or_else(|| Refusal(format!("it is not built for {}", cargo.target)))?;
     let go_name = env::var_os("GO").unwrap_or_else(|| "go".into());
     let go = build_plan::find(Path::new(&go_name), env::var_os("PATH").as_deref())

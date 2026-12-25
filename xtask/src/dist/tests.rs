@@ -408,6 +408,10 @@ fn only_linux_musl_distributions_select_jemalloc() {
     for (target, expected) in [
         ("aarch64-unknown-linux-musl", true),
         ("x86_64-unknown-linux-musl", true),
+        ("armv5te-unknown-linux-musleabi", false),
+        ("armv7-unknown-linux-musleabihf", false),
+        ("i686-unknown-linux-musl", false),
+        ("mips-unknown-linux-musl", false),
         ("aarch64-unknown-linux-gnu", false),
         ("x86_64-unknown-linux-gnu", false),
     ] {

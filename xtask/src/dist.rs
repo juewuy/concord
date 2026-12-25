@@ -163,8 +163,14 @@ fn build_command(
         .args(["-p", &format!("concord-{package}")])
         .arg("--message-format=json-render-diagnostics")
         .envs(changes.iter().map(|(name, value)| (name, value)));
-    if target.ends_with("-linux-musl") {
+    if target.contains("-linux-musl")
+        && matches!(target.split('-').next(), Some("x86_64" | "aarch64"))
+    {
         cargo.args(["--features", "jemalloc"]);
+    }
+    if let Some(build_std) = std::env::var_os("CONCORD_BUILD_STD").filter(|value| !value.is_empty())
+    {
+        cargo.arg(format!("-Zbuild-std={}", build_std.to_string_lossy()));
     }
     cargo
 }
